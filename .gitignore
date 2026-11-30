@@ -1,0 +1,29 @@
+# Generated demo data (rebuilt by each demo's generator script)
+demos/*/data/output/
+*.csv
+*.tsv
+*.parquet
+*.ndjson
+*.jsonl
+*.native
+*.gz
+*.zst
+
+# Secrets and connection details
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node (for any dashboard or app extras)
+node_modules/
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/

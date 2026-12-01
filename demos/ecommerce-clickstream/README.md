@@ -25,7 +25,7 @@ Talking points:
 1. **The sort key is the index.** ClickHouse stores rows sorted by the
    `ORDER BY` key and skips every block that cannot match. With the date first
    and the product second, a 30-day tile reads about half of the table and a
-   single-product drill-down reads 9% of it. No secondary indexes. (Q2–Q4)
+   single-product drill-down reads 8% of it. No secondary indexes. (Q2–Q4)
 2. **Compute the rollup once, when the data arrives.** A materialized view turns
    every insert into daily stats per product and country: 870K rows for 10M
    events. The rollup grows with days × countries × products, not with
@@ -34,11 +34,12 @@ Talking points:
    identical rows, and Q8 reads 14× fewer of them. There is no separate pipeline
    or cache to keep in sync.
 4. **LowCardinality is one keyword in the DDL.** The five string columns take
-   2.7× less disk and 13× less uncompressed data than plain `String`, and
-   filters on them run about twice as fast. (Q5, and the measurements in [RESULTS.md](RESULTS.md))
+   2.7× less disk and 13.7× less uncompressed data than plain `String`; a
+   filter on two of them runs 4.6× faster and a GROUP BY 1.7× faster. (Q5, and the measurements in [RESULTS.md](RESULTS.md))
 
 The numbers in this README come from the local test in [RESULTS.md](RESULTS.md):
-a 4-vCPU VM, not ClickHouse Cloud.
+a 4-vCPU VM, not ClickHouse Cloud, timed on a long-running local server (the
+method is at the top of RESULTS.md).
 
 ## What's in this folder
 
@@ -121,16 +122,16 @@ processed.
 
 **Q3. One product, last 30 days.** This is the "time + product" query. Inside
 each day the rows are sorted by product, so ClickHouse reads only this product's
-few blocks per day: about 0.9M rows, 9% of the table.
+few blocks per day: about 0.8M rows, 8% of the table.
 
 **Q4. Why Q3 is fast.** `EXPLAIN indexes = 1` shows the decision before any data
-is read. `Min-Max` keeps the parts that cover the last 30 days (660 of 1,226
+is read. `Min-Max` keeps the parts that cover the last 30 days (658 of 1,225
 granules), then `PrimaryKey` keeps the granules that can hold product 10321
-(113 of 660).
+(102 of 658).
 
 **Q5. What LowCardinality buys.** Each of the five string columns costs under
 one byte per row on disk. As plain `String`, the same five columns took 2.7×
-more disk and 13× more uncompressed data (RESULTS.md). The biggest column is `session_id`:
+more disk and 13.7× more uncompressed data (RESULTS.md). The biggest column is `session_id`:
 random 64-bit IDs do not compress, and neither do real session IDs.
 
 **Q6. What the materialized view built.** The view ran inside the INSERT of
@@ -140,12 +141,12 @@ no scheduler.
 **Q7. The dashboard question on raw events.** The top 10 products by conversion
 rate in each country, over the last 7 complete days, for products with at least
 100 views (so 2 views and 1 purchase cannot win). It returns 150 rows, 10 per
-country. It is fast even on raw events (about 20–25 ms locally at 10M), because
+country. It is fast even on raw events (about 19 ms locally at 10M), because
 the key reads only 7 days, 1.5M rows. On their warehouse, this is the 20-second
 tile.
 
 **Q8. The headline query: the same answer from the rollup.** The same 150 rows,
-in about 8–9 ms locally, reading 105K rows (14× fewer). The rollup can never hold
+in about 8 ms locally, reading 106K rows (14× fewer). The rollup can never hold
 more than days × countries × products rows. At 10× the events, Q7 reads 10× more
 rows and Q8 reads about the same (see Scaling). For a single-country tile, add
 `AND country = 'DE'` to the WHERE clause.
@@ -171,10 +172,10 @@ and all queries in [RESULTS.md](RESULTS.md#scaling-10m-vs-100m-events)):
 
 | | 10M events | 100M events |
 |---|---|---|
-| Load | 5.1 s | 43.3 s |
-| Q7, raw events: rows read | 1,478,597 | 14,732,678 (10×) |
+| Load | 5.0 s | 43.7 s |
+| Q7, raw events: rows read | 1,474,770 | 14,708,885 (10×) |
 | Q7, raw events: median of 3 | 19 ms | 106 ms |
-| Q8, rollup: rows read | 105,560 | 122,316 (1.16×) |
+| Q8, rollup: rows read | 105,562 | 122,318 (1.16×) |
 | Q8, rollup: median of 3 | 8 ms | 9 ms |
 
 Talking point: with 10× the events, the raw-table query reads 10× more rows and
@@ -241,7 +242,10 @@ demos. Copy what fits.
 
 **Results**
 
-- `RESULTS.md` comes from a real test run and says where it ran.
+- `RESULTS.md` comes from a real test run and says where it ran and how it was
+  timed. Every demo uses the same method: a long-running local server with
+  `query_log` on, timings taken after background merges finish, the median of 3
+  runs read from `system.query_log`.
 
 ## Data source and license
 

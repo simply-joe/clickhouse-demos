@@ -29,7 +29,7 @@ Talking points:
 2. **Compute the rollup once, when the data arrives.** A materialized view turns
    every insert into daily stats per product and country: 870K rows for 10M
    events. The rollup grows with days × countries × products, not with
-   traffic. (Q6, Q8)
+   traffic: at 10× the events, Q8 reads about the same rows. (Q6, Q8, Scaling)
 3. **Same answer from either table.** Q7 (raw events) and Q8 (rollup) return
    identical rows, and Q8 reads 14× fewer of them. There is no separate pipeline
    or cache to keep in sync.
@@ -47,7 +47,7 @@ ecommerce-clickstream/
 ├── README.md          this file
 ├── .env.example       connection variables, placeholders only
 ├── schema.sql         database, tables, materialized view
-├── data/generate.sql  synthetic data generator (10M rows, pure SQL)
+├── data/generate.sql  synthetic data generator (pure SQL; 10M rows by default, one setting to scale)
 ├── queries.sql        Q1–Q8, the demo in story order
 └── RESULTS.md         sizes and timings from the last test run
 ```
@@ -88,7 +88,7 @@ exported `.env` and defined `ch`. The times are from the local test VM.
 | Step | Command | Time |
 |---|---|---|
 | 1. Schema | `ch --queries-file schema.sql` | under 1 s |
-| 2. Data | `ch --time --queries-file data/generate.sql` | about 5 s |
+| 2. Data | `ch --time --queries-file data/generate.sql` | about 5 s (about 45 s at 100M, see Scaling) |
 | 3. Dry run | `ch --time --queries-file queries.sql > /dev/null` | under 1 s |
 | 4. Demo | `ch`, then paste Q1–Q8 one at a time | your pace |
 
@@ -140,14 +140,48 @@ no scheduler.
 **Q7. The dashboard question on raw events.** The top 10 products by conversion
 rate in each country, over the last 7 complete days, for products with at least
 100 views (so 2 views and 1 purchase cannot win). It returns 150 rows, 10 per
-country. It is fast even on raw events (about 25 ms locally), because the key
-reads only 7 days, 1.5M rows. On their warehouse, this is the 20-second tile.
+country. It is fast even on raw events (about 20–25 ms locally at 10M), because
+the key reads only 7 days, 1.5M rows. On their warehouse, this is the 20-second
+tile.
 
 **Q8. The headline query: the same answer from the rollup.** The same 150 rows,
-in about 9 ms locally, reading 105K rows (14× fewer). The rollup can never hold
-more than days × countries × products rows, so with 100× the traffic Q7 reads
-100× more rows and Q8 reads the same. For a single-country tile, add
+in about 8–9 ms locally, reading 105K rows (14× fewer). The rollup can never hold
+more than days × countries × products rows. At 10× the events, Q7 reads 10× more
+rows and Q8 reads about the same (see Scaling). For a single-country tile, add
 `AND country = 'DE'` to the WHERE clause.
+
+## Scaling
+
+The session count is the only scale setting. It is the first line of the
+INSERT in [data/generate.sql](data/generate.sql):
+
+```sql
+WITH
+    2450000 AS sessions  -- SCALE: 2450000 = 10M events (default), 24500000 = 100M events
+```
+
+Events, users and load time grow with it; the catalogue (1,000 products), the
+15 countries and the 60-day span stay fixed. So the raw table grows, and the
+daily rollup stays at most 61 days × 15 countries × 1,000 products = 915,000
+rows. To run at 100M, change the number to `24500000`, then reset and load as
+in Run order.
+
+Measured on the local test VM (a long-running local server, not Cloud; method
+and all queries in [RESULTS.md](RESULTS.md#scaling-10m-vs-100m-events)):
+
+| | 10M events | 100M events |
+|---|---|---|
+| Load | 5.1 s | 43.3 s |
+| Q7, raw events: rows read | 1,478,597 | 14,732,678 (10×) |
+| Q7, raw events: median of 3 | 19 ms | 106 ms |
+| Q8, rollup: rows read | 105,560 | 122,316 (1.16×) |
+| Q8, rollup: median of 3 | 8 ms | 9 ms |
+
+Talking point: with 10× the events, the raw-table query reads 10× more rows and
+crosses 100 ms. The rollup query reads about the same rows and stays under
+10 ms, because the rollup grows with the catalogue, not with traffic. At 100M a
+few rollup rows were still waiting for a background merge, which accounts for
+the extra 16% rows read.
 
 ## Design choices
 
@@ -194,7 +228,8 @@ demos. Copy what fits.
 - Realistic where the story needs it: sessions that hang together, a long tail
   of product popularity, per-product funnel rates, events inserted in time order
   as in a real stream.
-- The row count is stated at the top of the file.
+- Scale is one setting at the top of the INSERT (the session count), and the
+  header states the row count each value gives.
 
 **Queries**
 

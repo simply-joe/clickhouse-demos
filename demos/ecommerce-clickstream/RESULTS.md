@@ -51,6 +51,66 @@ runs. The events themselves are the same every time.
 - Every query is under the 2 s limit. The headline query (Q8) is under 100 ms;
   only Q1, a full scan with exact distinct counts, is above 100 ms.
 
+## Scaling: 10M vs 100M events
+
+Tested on 2026-12-01 on the same VM with the same queries. Only the setting at
+the top of `data/generate.sql` changed: 2,450,000 sessions for 10M events,
+24,500,000 sessions for 100M.
+
+How it was measured: a long-running local ClickHouse server (26.11.8.9, UTC,
+no TLS), not `clickhouse local`. A new `clickhouse local` process starts
+background merges when it opens the tables, and those merges ran alongside
+the short queries and made their timings noisy. For each scale: load, wait
+until the background merges finished, then run `queries.sql` three times.
+Rows read and durations come from `system.query_log`. That is why the 10M
+numbers here differ slightly from the table above.
+
+| | 10M events | 100M events | Change |
+|---|---|---|---|
+| Sessions (the setting) | 2,450,000 | 24,500,000 | 10× |
+| `events` rows | 10,017,027 | 100,173,977 | 10× |
+| `events` on disk | 141.97 MiB | 1.22 GiB | 8.8× |
+| `daily_product_stats` rows | 870,580 | 944,105 | 1.08× |
+| `daily_product_stats` on disk | 6.46 MiB | 10.65 MiB | 1.6× |
+| Load (`generate.sql`) | 5.1 s | 43.3 s | 8.5× |
+| Load peak memory | 220 MiB | 259 MiB | 1.2× |
+
+**Q7 (raw events) vs Q8 (rollup)**, the same question at both scales:
+
+| Query | Scale | Rows read | First run | Median of 3 |
+|---|---|---|---|---|
+| Q7, raw events | 10M | 1,478,597 | 22 ms | 19 ms |
+| Q7, raw events | 100M | 14,732,678 | 109 ms | 106 ms |
+| Q8, rollup | 10M | 105,560 | 8 ms | 8 ms |
+| Q8, rollup | 100M | 122,316 | 9 ms | 9 ms |
+
+- With 10× the events, Q7 reads 10.0× more rows and its median rises 5.6×
+  (19 ms to 106 ms). Q8 reads 1.16× more rows and its median goes from 8 ms to
+  9 ms.
+- Q7 and Q8 return identical rows at both scales (150 rows, compared byte for byte).
+- The rollup can never hold more than days × countries × products rows: 61
+  calendar days (the 60-day span starts and ends mid-day) × 15 × 1,000 = 915,000.
+  At 100M, 944,105 rows held 914,971 distinct keys: 3% of the rows were still
+  waiting for a background merge, which is why Q8 read a few more rows. After
+  `OPTIMIZE TABLE daily_product_stats FINAL` (checked once with
+  `clickhouse local`), Q8 read 105,936 rows, the same as at 10M.
+
+**All queries at both scales** (same server runs):
+
+| Query | Rows read, 10M | Median, 10M | Rows read, 100M | Median, 100M |
+|---|---|---|---|---|
+| Q1 | 10,017,027 | 134 ms | 100,173,977 | 1,450 ms |
+| Q2 | 5,386,181 | 19 ms | 53,869,113 | 152 ms |
+| Q3 | 811,008 | 8 ms | 4,046,848 | 18 ms |
+| Q4 | – | 2 ms | – | 3 ms |
+| Q5 | – | 2 ms | – | 2 ms |
+| Q6 | – | 1 ms | – | 1 ms |
+| Q7 | 1,478,597 | 19 ms | 14,732,678 | 106 ms |
+| Q8 | 105,560 | 8 ms | 122,316 | 9 ms |
+
+Every query stays under the 2 s limit at 100M. The closest is Q1, a full scan
+with exact distinct counts, at 1.45 s.
+
 ## Side measurements
 
 These were measured once on the same data with temporary tables, then dropped.

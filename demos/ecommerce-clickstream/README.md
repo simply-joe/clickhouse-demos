@@ -61,6 +61,18 @@ the client:
 curl https://clickhouse.com/ | sh     # downloads ./clickhouse; move it onto your PATH
 ```
 
+**Quick start.** From the repository root, `scripts/load.sh` does steps 1–3 of
+Run order for you. It reads the variables below from the environment or from
+this folder's `.env`, asks for the password if neither has it, and never prints
+it (details in the [root README](../../README.md)):
+
+```bash
+scripts/load.sh ecommerce-clickstream             # steps 1 and 2, then the row counts
+scripts/load.sh --dry-run ecommerce-clickstream   # step 3: every query once, with its time
+```
+
+The manual path, step by step, follows.
+
 `clickhouse client` reads `CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD` from the
 environment, so the password never appears in a command line. Pass the host and
 the port as options: when `--port` is on the command line, the client ignores
